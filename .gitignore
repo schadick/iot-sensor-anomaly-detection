@@ -1,0 +1,39 @@
+# Java/Maven
+target/
+*.class
+*.jar
+*.war
+*.ear
+.mvn/
+.classpath
+.project
+.settings/
+
+# Python
+__pycache__/
+*.py[cod]
+*.class
+venv/
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Spark/Data
+checkpoint/
+spark-warehouse/
+data/raw/*
+data/processed/*
+!data/**/.gitkeep
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker-data/
