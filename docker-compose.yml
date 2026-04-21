@@ -85,12 +85,14 @@ services:
       - INFLUXDB_ORG=${INFLUXDB_ORG}
       - INFLUXDB_BUCKET=${INFLUXDB_BUCKET}
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
+      - GRAFANA_WEBHOOK_URL=${GRAFANA_WEBHOOK_URL}
     depends_on:
       - influxdb
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
       - ./grafana/dashboards:/etc/grafana/provisioning/dashboards/templates
 
   # Java Producer (Placeholder - Build context to be defined in Phase 1)
