@@ -67,16 +67,16 @@ graph LR
 
 Once the infrastructure is running, follow these steps to see the real-time anomaly detection pipeline in action:
 
-1. **Start the Spark Structured Streaming Job:**
+1. **Start the Spark Structured Streaming Job (Avro Mode):**
    Open a new terminal and submit the PySpark job to the cluster:
    ```bash
    docker-compose exec -e HADOOP_USER_NAME=spark spark-master spark-submit \
      --master spark://spark-master:7077 \
      --conf spark.jars.ivy=/tmp/.ivy \
-     --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0 \
+     --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0,org.apache.spark:spark-avro_2.12:3.5.0 \
      /opt/bitnami/spark/jobs/anomaly_detection.py
    ```
-   *(Leave this terminal running to monitor Spark logs)*
+   *(Note the addition of the `spark-avro` package).*
 
 2. **Start the Java Producer (Synthetic Mode):**
    Open a second terminal. You will run the producer locally to inject data with anomalies:
@@ -101,7 +101,8 @@ Once the infrastructure is running, follow these steps to see the real-time anom
 - [x] **Phase 4:** Online ML implementation with River (HalfSpaceTrees).
 - [x] **Phase 5:** Advanced Drift Detection and Automated Retraining logic.
 - [x] **Phase 7:** Observability & Monitoring with Prometheus.
-- [x] **Phase 8:** Model Persistence & Advanced Drift Handling (Current).
+- [x] **Phase 8:** Model Persistence & Advanced Drift Handling.
+- [x] **Phase 9:** Schema Registry & Avro Integration (Current).
 
 ## 🧠 Advanced Machine Learning Features
 - **Online Learning:** The River `HalfSpaceTrees` model learns incrementally from each micro-batch.
@@ -138,7 +139,7 @@ PRODUCER_MODE=synthetic ANOMALY_PROBABILITY=0.05 DRIFT_ENABLED=true mvn exec:jav
 ```
 
 ### 2. Replay Mode (Real Data)
-Reads from the `data/raw` directory (e.g., the Kaggle IoT T-Sensor dataset) and publishes to Kafka at a controlled rate to simulate real-time ingestion, using live timestamps.
+Reads from the `data/raw` directory (e.g., the Kaggle IoT T-Sensor dataset) and publishes to Kafka in binary Avro format at a controlled rate to simulate real-time ingestion, using live timestamps.
 
 **Dataset Setup:**
 1. Download a time-series temperature dataset (like the [IoT T-Sensor Dataset](https://www.kaggle.com/)) or use any CSV with a timestamp and temperature column.
@@ -147,7 +148,9 @@ Reads from the `data/raw` directory (e.g., the Kaggle IoT T-Sensor dataset) and 
 
 ```bash
 cd producer
+# Now requires SCHEMA_REGISTRY_URL
 PRODUCER_MODE=replay \
+SCHEMA_REGISTRY_URL=http://localhost:8081 \
 DATASET_PATH=../data/raw/iot_dataset.csv \
 TIMESTAMP_COLUMN="noted_date" \
 TEMPERATURE_COLUMN="temp" \

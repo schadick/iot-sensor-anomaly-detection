@@ -1,5 +1,6 @@
 package com.iot.anomaly;
 
+import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -12,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Main entry point for the IoT Sensor Data Producer.
  * Supports both Synthetic generation and Replay of real-world datasets.
+ * Now integrated with Avro and Confluent Schema Registry.
  */
 public class SensorProducer {
     private static final Logger logger = LoggerFactory.getLogger(SensorProducer.class);
@@ -22,23 +24,28 @@ public class SensorProducer {
     private static final String BOOTSTRAP_SERVERS = getEnv("KAFKA_BOOTSTRAP_SERVERS", "localhost:29092");
     private static final String TOPIC = getEnv("KAFKA_TOPIC", "sensor-data");
     private static final String SENSOR_ID = getEnv("SENSOR_ID", "temp-sensor-01");
+    private static final String SCHEMA_REGISTRY_URL = getEnv("SCHEMA_REGISTRY_URL", "http://localhost:8081");
 
     public static void main(String[] args) {
-        logger.info("Starting IoT Sensor Producer...");
+        logger.info("Starting IoT Sensor Producer (Avro Mode)...");
         logger.info("Operating in [{}] mode", MODE);
 
         // Setup Kafka Producer
         Properties props = new Properties();
         props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS);
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
-        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        
+        // Use KafkaAvroSerializer for values
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer.class.getName());
+        props.put("schema.registry.url", SCHEMA_REGISTRY_URL);
         
         // Reliability settings
         props.put(ProducerConfig.ACKS_CONFIG, "all");
         props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true");
         props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
 
-        KafkaProducer<String, String> producer = new KafkaProducer<>(props);
+        // Using Object as the value type for Avro compatibility
+        KafkaProducer<String, Object> producer = new KafkaProducer<>(props);
 
         // Graceful Shutdown Hook
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -80,4 +87,3 @@ public class SensorProducer {
         return (value != null && !value.trim().isEmpty()) ? value : defaultValue;
     }
 }
-

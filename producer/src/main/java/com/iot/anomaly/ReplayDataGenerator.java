@@ -1,6 +1,5 @@
 package com.iot.anomaly;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
@@ -18,7 +17,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ReplayDataGenerator implements DataGenerator {
     private static final Logger logger = LoggerFactory.getLogger(ReplayDataGenerator.class);
-    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final String topic;
     private final String globalSensorId;
@@ -55,8 +53,8 @@ public class ReplayDataGenerator implements DataGenerator {
     }
 
     @Override
-    public void run(KafkaProducer<String, String> producer, AtomicBoolean running) {
-        logger.info("Initializing Kaggle Replay data generation...");
+    public void run(KafkaProducer<String, Object> producer, AtomicBoolean running) {
+        logger.info("Initializing Kaggle Replay data generation (Avro)...");
         logger.info("Active Configuration:");
         logger.info(" - Target Kafka Topic: {}", topic);
         logger.info(" - Dataset Path: {}", datasetPath);
@@ -122,6 +120,7 @@ public class ReplayDataGenerator implements DataGenerator {
                                 
                                 // Cap incredibly long sleeps (e.g. gaps in Kaggle data > 1 hour)
                                 if (sleepTimeMillis > 10000) {
+                                    logger.warn("Capping long dataset sleep of {}ms to 5000ms", sleepTimeMillis);
                                     sleepTimeMillis = 5000;
                                 }
                                 
@@ -158,16 +157,16 @@ public class ReplayDataGenerator implements DataGenerator {
                     // into treating this old dataset as a live, real-time data stream happening right now.
                     long liveTimestamp = Instant.now().toEpochMilli();
 
-                    SensorReading reading = new SensorReading(
-                            currentSensorId,
-                            liveTimestamp,
-                            temperature,
-                            anomalyInjected,
-                            false
-                    );
+                    // Using Avro-generated class and builder
+                    SensorReading reading = SensorReading.newBuilder()
+                            .setSensorId(currentSensorId)
+                            .setTimestamp(liveTimestamp)
+                            .setTemperature(temperature)
+                            .setAnomalyInjected(anomalyInjected)
+                            .setDriftActive(false)
+                            .build();
 
-                    String jsonValue = objectMapper.writeValueAsString(reading);
-                    ProducerRecord<String, String> record = new ProducerRecord<>(topic, currentSensorId, jsonValue);
+                    ProducerRecord<String, Object> record = new ProducerRecord<>(topic, currentSensorId, reading);
 
                     producer.send(record, (metadata, exception) -> {
                         if (exception != null) {

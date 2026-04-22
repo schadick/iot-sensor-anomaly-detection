@@ -1,0 +1,12 @@
+{
+  "namespace": "com.iot.anomaly",
+  "type": "record",
+  "name": "SensorReading",
+  "fields": [
+    {"name": "sensorId", "type": "string"},
+    {"name": "timestamp", "type": "long"},
+    {"name": "temperature", "type": "double"},
+    {"name": "anomalyInjected", "type": "boolean"},
+    {"name": "driftActive", "type": "boolean"}
+  ]
+}

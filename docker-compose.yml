@@ -18,12 +18,25 @@ services:
     volumes:
       - kafka_data:/bitnami/kafka
     healthcheck:
-      test: ["CMD", "kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      test: ["CMD", "kafka-broker-api-versions.sh", "--bootstrap-server", "kafka:9092"]
       interval: 10s
       timeout: 10s
       retries: 5
       start_period: 30s
     restart: unless-stopped
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.5.0
+    container_name: schema-registry
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8081:8081"
+    environment:
+      - SCHEMA_REGISTRY_HOST_NAME=schema-registry
+      - SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS=PLAINTEXT://kafka:9092
+      - SCHEMA_REGISTRY_LISTENERS=http://0.0.0.0:8081
 
   spark-master:
     build: ./docker/spark
@@ -38,6 +51,7 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
       - INFLUXDB_ORG=${INFLUXDB_ORG}
       - INFLUXDB_BUCKET=${INFLUXDB_BUCKET}
+      - SCHEMA_REGISTRY_URL=http://schema-registry:8081
       - SPARK_METRICS_CONF=/opt/bitnami/spark/conf/metrics.properties
     ports:
       - "8080:8080"
@@ -60,20 +74,21 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
       - INFLUXDB_ORG=${INFLUXDB_ORG}
       - INFLUXDB_BUCKET=${INFLUXDB_BUCKET}
+      - SCHEMA_REGISTRY_URL=http://schema-registry:8081
       - SPARK_METRICS_CONF=/opt/bitnami/spark/conf/metrics.properties
     ports:
-      - "8081:8081" # Worker UI
+      - "8082:8081" # Worker UI (Moved from 8081 to avoid collision)
     volumes:
       - ./spark:/opt/bitnami/spark/jobs
       - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
 
   # Prometheus
   prometheus:
-    image: bitnami/prometheus:latest
+    image: prom/prometheus:latest
     ports:
       - "9090:9090"
     volumes:
-      - ./prometheus/prometheus.yml:/opt/bitnami/prometheus/conf/prometheus.yml
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
     depends_on:
       - spark-master
 

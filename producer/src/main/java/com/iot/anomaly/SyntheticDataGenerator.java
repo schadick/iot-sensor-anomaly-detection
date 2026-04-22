@@ -1,6 +1,5 @@
 package com.iot.anomaly;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
@@ -12,7 +11,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SyntheticDataGenerator implements DataGenerator {
     private static final Logger logger = LoggerFactory.getLogger(SyntheticDataGenerator.class);
-    private final ObjectMapper objectMapper = new ObjectMapper();
     private final Random random = new Random();
 
     private final String topic;
@@ -34,8 +32,8 @@ public class SyntheticDataGenerator implements DataGenerator {
     }
 
     @Override
-    public void run(KafkaProducer<String, String> producer, AtomicBoolean running) {
-        logger.info("Initializing synthetic data generation...");
+    public void run(KafkaProducer<String, Object> producer, AtomicBoolean running) {
+        logger.info("Initializing synthetic data generation (Avro)...");
         logger.info("Target Kafka Topic: {}", topic);
         
         long step = 0;
@@ -56,22 +54,22 @@ public class SyntheticDataGenerator implements DataGenerator {
 
                 double finalTemperature = baseTemperature + sineComponent + noiseComponent + currentDrift + anomalyComponent;
                 
-                SensorReading reading = new SensorReading(
-                        sensorId,
-                        Instant.now().toEpochMilli(),
-                        finalTemperature,
-                        isAnomaly,
-                        driftEnabled
-                );
+                // Using Avro-generated class and builder
+                SensorReading reading = SensorReading.newBuilder()
+                        .setSensorId(sensorId)
+                        .setTimestamp(Instant.now().toEpochMilli())
+                        .setTemperature(finalTemperature)
+                        .setAnomalyInjected(isAnomaly)
+                        .setDriftActive(driftEnabled)
+                        .build();
 
-                String jsonValue = objectMapper.writeValueAsString(reading);
-                ProducerRecord<String, String> record = new ProducerRecord<>(topic, sensorId, jsonValue);
+                ProducerRecord<String, Object> record = new ProducerRecord<>(topic, sensorId, reading);
 
                 producer.send(record, (metadata, exception) -> {
                     if (exception != null) {
                         logger.error("Failed to send message: {}", exception.getMessage());
                     } else {
-                        logger.debug("Sent record to topic {} partition {} @ offset {}",
+                        logger.debug("Sent Avro record to topic {} partition {} @ offset {}",
                                 metadata.topic(), metadata.partition(), metadata.offset());
                     }
                 });
