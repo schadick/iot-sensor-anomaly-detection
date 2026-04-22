@@ -38,14 +38,17 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
       - INFLUXDB_ORG=${INFLUXDB_ORG}
       - INFLUXDB_BUCKET=${INFLUXDB_BUCKET}
+      - SPARK_METRICS_CONF=/opt/bitnami/spark/conf/metrics.properties
     ports:
       - "8080:8080"
       - "7077:7077"
+      - "4040:4040" # Driver UI
     volumes:
-      - ./spark:/opt/bitnami/spark/jobs   # ← This is the key line
-      - ./checkpoint:/opt/bitnami/spark/checkpoint   # optional but useful
+      - ./spark:/opt/bitnami/spark/jobs
+      - ./checkpoint:/opt/bitnami/spark/checkpoint
+      - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
 
-  # If you have a spark-worker service, add the same volume there too
+  # Spark Worker (PySpark + River installed)
   spark-worker:
     build: ./docker/spark
     environment:
@@ -56,8 +59,22 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
       - INFLUXDB_ORG=${INFLUXDB_ORG}
       - INFLUXDB_BUCKET=${INFLUXDB_BUCKET}
+      - SPARK_METRICS_CONF=/opt/bitnami/spark/conf/metrics.properties
+    ports:
+      - "8081:8081" # Worker UI
     volumes:
       - ./spark:/opt/bitnami/spark/jobs
+      - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
+
+  # Prometheus
+  prometheus:
+    image: bitnami/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/opt/bitnami/prometheus/conf/prometheus.yml
+    depends_on:
+      - spark-master
 
   # InfluxDB 2.x
   influxdb:

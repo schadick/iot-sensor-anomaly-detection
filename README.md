@@ -98,11 +98,54 @@ Once the infrastructure is running, follow these steps to see the real-time anom
 - [x] **Phase 1:** Java Producer with Synthetic + Replay modes.
 - [x] **Phase 2:** Spark Structured Streaming integration with Kafka.
 - [x] **Phase 3:** InfluxDB Sink and Grafana Dashboard setup (MVP Complete).
-- [ ] **Phase 4:** Online ML implementation with River (HalfSpaceTrees).
-- [ ] **Phase 5:** Advanced Drift Detection and Automated Retraining logic.
+- [x] **Phase 4:** Online ML implementation with River (HalfSpaceTrees).
+- [x] **Phase 5:** Advanced Drift Detection and Automated Retraining logic.
+- [x] **Phase 7:** Observability & Monitoring with Prometheus (Current).
 
-## 📊 Hybrid Data Strategy
+## 🩺 Observability & Monitoring
 
-The system supports two primary modes of operation:
-1. **Synthetic Mode:** Generates sine-wave based telemetry with configurable noise, sudden spikes (anomalies), and gradual mean shifts (concept drift).
-2. **Replay Mode:** Reads from the `data/raw` directory (e.g., Kaggle IoT T-Sensor dataset) and publishes to Kafka at a controlled rate to simulate real-time ingestion.
+The pipeline is equipped with professional monitoring using Prometheus and Grafana.
+
+### 1. Prometheus Metrics
+- **Spark Metrics:** Exposes throughput (input/processed rates), latency, and state store statistics via the built-in Prometheus endpoint.
+- **JVM Metrics:** Monitors heap usage, GC frequency, and CPU utilization for the Spark cluster.
+
+### 2. Accessing Dashboards
+- **System Health:** [http://localhost:3000/d/system-health-spark](http://localhost:3000/d/system-health-spark)
+  - View real-time pipeline performance and cluster health.
+- **Prometheus UI:** [http://localhost:9090](http://localhost:9090)
+  - Query raw metrics and verify scrape targets.
+
+To enable metrics, ensure the `spark-master` and `spark-worker` are started with the `SPARK_METRICS_CONF` environment variable pointing to the mounted `metrics.properties` file.
+
+
+The system supports two primary modes of operation, configurable via the `PRODUCER_MODE` environment variable.
+
+### 1. Synthetic Mode (Default)
+Generates sine-wave based telemetry with configurable noise, sudden spikes (anomalies), and gradual mean shifts (concept drift).
+
+To run:
+```bash
+cd producer
+PRODUCER_MODE=synthetic ANOMALY_PROBABILITY=0.05 DRIFT_ENABLED=true mvn exec:java
+```
+
+### 2. Replay Mode (Real Data)
+Reads from the `data/raw` directory (e.g., the Kaggle IoT T-Sensor dataset) and publishes to Kafka at a controlled rate to simulate real-time ingestion, using live timestamps.
+
+**Dataset Setup:**
+1. Download a time-series temperature dataset (like the [IoT T-Sensor Dataset](https://www.kaggle.com/)) or use any CSV with a timestamp and temperature column.
+2. Place the file at `data/raw/iot_dataset.csv`.
+3. Run the producer, configuring the CSV column names if they differ from the defaults (`timestamp` and `temperature`):
+
+```bash
+cd producer
+PRODUCER_MODE=replay \
+DATASET_PATH=../data/raw/iot_dataset.csv \
+TIMESTAMP_COLUMN="noted_date" \
+TEMPERATURE_COLUMN="temp" \
+ANOMALY_COLUMN="anomaly" \
+REPLAY_SPEED_MULTIPLIER=10.0 \
+mvn exec:java
+```
+*(The `REPLAY_SPEED_MULTIPLIER=10.0` flag tells the producer to sleep for 1/10th of the actual time difference between rows, accelerating the playback while maintaining the chronological pattern. The `ANOMALY_COLUMN` mapping allows you to compare your ML model's predictions against the dataset's ground truth in real-time).*

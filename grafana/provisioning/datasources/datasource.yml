@@ -13,3 +13,11 @@ datasources:
     secureJsonData:
       token: ${INFLUXDB_TOKEN}
     isDefault: true
+
+  - name: Prometheus
+    uid: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+
