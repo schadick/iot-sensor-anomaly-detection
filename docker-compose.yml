@@ -47,6 +47,7 @@ services:
       - ./spark:/opt/bitnami/spark/jobs
       - ./checkpoint:/opt/bitnami/spark/checkpoint
       - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
+      - ./spark/models:/opt/bitnami/spark/models
 
   # Spark Worker (PySpark + River installed)
   spark-worker:

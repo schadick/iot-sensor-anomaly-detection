@@ -100,7 +100,14 @@ Once the infrastructure is running, follow these steps to see the real-time anom
 - [x] **Phase 3:** InfluxDB Sink and Grafana Dashboard setup (MVP Complete).
 - [x] **Phase 4:** Online ML implementation with River (HalfSpaceTrees).
 - [x] **Phase 5:** Advanced Drift Detection and Automated Retraining logic.
-- [x] **Phase 7:** Observability & Monitoring with Prometheus (Current).
+- [x] **Phase 7:** Observability & Monitoring with Prometheus.
+- [x] **Phase 8:** Model Persistence & Advanced Drift Handling (Current).
+
+## 🧠 Advanced Machine Learning Features
+- **Online Learning:** The River `HalfSpaceTrees` model learns incrementally from each micro-batch.
+- **Concept Drift:** The `ADWIN` drift detector monitors the temperature distribution. If drift is detected, the anomaly model and statistics trackers are automatically reset to learn the "new normal" without skewing historical metrics.
+- **Model Persistence:** Models are periodically saved to disk as `.pkl` files (configurable via `MODEL_SAVE_INTERVAL_BATCHES`) and reloaded upon container restart to ensure fault tolerance.
+- **Performance Counters:** Tracks total observations, flagged anomalies, and drift events, pushing these counters directly into InfluxDB.
 
 ## 🩺 Observability & Monitoring
 

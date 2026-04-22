@@ -1,6 +1,8 @@
 import os
 import logging
 import math
+import pickle
+import atexit
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import from_json, col
 from pyspark.sql.types import StructType, StructField, StringType, DoubleType, LongType, BooleanType
@@ -14,6 +16,9 @@ from river import stats
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("AnomalyDetectionStream")
 
+MODEL_STORAGE_PATH = os.getenv("MODEL_STORAGE_PATH", "/opt/bitnami/spark/models")
+MODEL_SAVE_INTERVAL_BATCHES = int(os.getenv("MODEL_SAVE_INTERVAL_BATCHES", "10"))
+
 # Global state for River models (driver-side)
 # Key: sensorId, Value: dict containing models and statistics trackers
 models_state = {}
@@ -22,8 +27,23 @@ def get_or_create_model(sensor_id):
     """
     Initializes or retrieves the online ML models for a specific sensor.
     Uses HalfSpaceTrees for anomaly detection and ADWIN for concept drift.
+    Loads existing models from disk if available.
     """
     if sensor_id not in models_state:
+        filepath = os.path.join(MODEL_STORAGE_PATH, f"{sensor_id}.pkl")
+        
+        # Attempt to load an existing model from disk
+        if os.path.exists(filepath):
+            try:
+                with open(filepath, 'rb') as f:
+                    state = pickle.load(f)
+                    models_state[sensor_id] = state
+                    logger.info(f"📂 Loaded existing model for {sensor_id} from disk.")
+                    return state
+            except Exception as e:
+                logger.error(f"Failed to load model for {sensor_id} from disk: {e}. Falling back to fresh initialization.")
+
+        # Initialize fresh models if no saved state exists
         models_state[sensor_id] = {
             'anomaly_model': anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42),
             'drift_detector': drift.ADWIN(delta=0.002), # delta controls sensitivity
@@ -31,9 +51,41 @@ def get_or_create_model(sensor_id):
             'mean': stats.Mean(),
             'var': stats.Var(),
             'min': stats.Min(),
-            'max': stats.Max()
+            'max': stats.Max(),
+            # Model performance tracking counters
+            'total_obs': 0,
+            'total_anomalies': 0,
+            'total_drifts': 0
         }
+        logger.info(f"✨ Initialized fresh ML models for new sensor: {sensor_id}")
+
     return models_state[sensor_id]
+
+def save_models_to_disk(batch_id=None, force=False):
+    """
+    Persists the current state of all models to disk using Pickle.
+    Only executes periodically (every MODEL_SAVE_INTERVAL_BATCHES) unless forced.
+    """
+    if not models_state:
+        return
+        
+    if force or (batch_id is not None and batch_id % MODEL_SAVE_INTERVAL_BATCHES == 0):
+        os.makedirs(MODEL_STORAGE_PATH, exist_ok=True)
+        for sensor_id, state in models_state.items():
+            filepath = os.path.join(MODEL_STORAGE_PATH, f"{sensor_id}.pkl")
+            try:
+                with open(filepath, 'wb') as f:
+                    pickle.dump(state, f)
+            except Exception as e:
+                logger.error(f"Failed to persist model for {sensor_id} to disk: {e}")
+                
+        logger.info(f"💾 Persisted {len(models_state)} models to disk (Batch {batch_id if batch_id is not None else 'Shutdown'}).")
+
+# Register the atexit handler to attempt to gracefully save models if the process stops
+@atexit.register
+def on_shutdown():
+    logger.info("Shutdown signal received. Attempting graceful model persistence...")
+    save_models_to_disk(force=True)
 
 def write_to_influxdb(batch_df, batch_id):
     """
@@ -61,7 +113,7 @@ def write_to_influxdb(batch_df, batch_id):
         write_api = client.write_api(write_options=SYNCHRONOUS)
 
         points = []
-        drift_count = 0
+        drift_count_in_batch = 0
 
         for _, row in pdf.iterrows():
             sensor_id = row['sensorId']
@@ -73,6 +125,8 @@ def write_to_influxdb(batch_df, batch_id):
             hst = state['anomaly_model']
             adwin = state['drift_detector']
             
+            state['total_obs'] += 1
+            
             # Track rolling statistics for Grafana visualization
             state['mean'].update(temperature)
             state['var'].update(temperature)
@@ -80,7 +134,6 @@ def write_to_influxdb(batch_df, batch_id):
             state['max'].update(temperature)
             
             rolling_mean = state['mean'].get()
-            rolling_var = state['var'].get()
             rolling_var = state['var'].get()
             rolling_stddev = math.sqrt(rolling_var) if rolling_var and rolling_var > 0 else 0.0
             rolling_min = state['min'].get()
@@ -99,16 +152,34 @@ def write_to_influxdb(batch_df, batch_id):
             is_anomaly_river = anomaly_score > 0.70
             is_anomaly = is_anomaly_river or bool(row['anomalyInjected'])
             
-            # --- 2. Concept Drift Detection ---
+            if is_anomaly_river:
+                state['total_anomalies'] += 1
+            
+            # --- 2. Advanced Concept Drift Detection & Handling ---
             # Track drift based on the raw temperature value
             adwin.update(temperature)
             drift_detected = adwin.drift_detected
             
             if drift_detected:
+                state['total_drifts'] += 1
+                drift_count_in_batch += 1
                 logger.warning(f"⚠️ CONCEPT DRIFT DETECTED for {sensor_id} at {timestamp}!")
-                drift_count += 1
-                # Best practice: We could reset the anomaly model here so it unlearns the old distribution
-                # models_state[sensor_id]['anomaly_model'] = anomaly.HalfSpaceTrees(...)
+                
+                # REASONING FOR RESET:
+                # When drift occurs, the baseline distribution (e.g., mean temp) has fundamentally changed.
+                # If we don't reset the anomaly model, it will continuously flag the "new normal" as an anomaly.
+                # Furthermore, if we don't reset the stats trackers, our rolling mean/variance will be forever 
+                # skewed by the old distribution.
+                # Therefore, we completely re-initialize the models for this sensor to learn the "new normal" fresh.
+                
+                state['anomaly_model'] = anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42)
+                state['mean'] = stats.Mean()
+                state['var'] = stats.Var()
+                state['min'] = stats.Min()
+                state['max'] = stats.Max()
+                # (We do not reset the drift detector itself, nor the performance counters)
+                
+                logger.info(f"♻️ Anomaly model and stats trackers reset for {sensor_id} to learn the new distribution.")
 
             # Create InfluxDB point mapping back to the expected schema
             p = Point("sensor_readings") \
@@ -123,6 +194,9 @@ def write_to_influxdb(batch_df, batch_id):
                 .field("drift_detected", drift_detected) \
                 .field("anomaly_injected", bool(row['anomalyInjected'])) \
                 .field("drift_active", bool(row['driftActive'])) \
+                .field("total_observations", int(state['total_obs'])) \
+                .field("total_anomalies_flagged", int(state['total_anomalies'])) \
+                .field("total_drift_events", int(state['total_drifts'])) \
                 .time(timestamp.to_pydatetime() if hasattr(timestamp, 'to_pydatetime') else timestamp)
                 
             points.append(p)
@@ -132,11 +206,14 @@ def write_to_influxdb(batch_df, batch_id):
             
         client.close()
         
-        if drift_count > 0:
-            logger.info(f"Batch {batch_id} processed: Detected {drift_count} drift events.")
+        if drift_count_in_batch > 0:
+            logger.info(f"Batch {batch_id} processed: Detected {drift_count_in_batch} drift events.")
+            
+        # Execute periodic model persistence
+        save_models_to_disk(batch_id=batch_id)
 
     except Exception as e:
-        logger.error(f"Error writing to InfluxDB in batch {batch_id}: {e}")
+        logger.error(f"Error processing/writing batch {batch_id}: {e}")
 
 def main():
     spark = SparkSession.builder \
@@ -162,6 +239,7 @@ def main():
     ])
 
     logger.info(f"Connecting to Kafka at {kafka_bootstrap_servers}, topic: {kafka_topic}")
+    logger.info(f"Models will be persisted to: {MODEL_STORAGE_PATH} every {MODEL_SAVE_INTERVAL_BATCHES} batches.")
 
     # Read from Kafka
     raw_df = spark \
