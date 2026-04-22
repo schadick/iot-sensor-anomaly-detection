@@ -32,7 +32,7 @@
           "custom": {
             "axisCenteredZero": false,
             "axisColorMode": "text",
-            "axisLabel": "",
+            "axisLabel": "events/sec",
             "axisPlacement": "auto",
             "barAlignment": 0,
             "drawStyle": "line",
@@ -89,19 +89,12 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum(metrics_spark_streaming_inputRate_total) by (instance)",
+          "expr": "sum({__name__=~\".*StreamingQueryListenerBus_OneMinuteRate\"})",
+          "legendFormat": "Processing Rate (1m)",
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "Prometheus"
-          },
-          "expr": "sum(metrics_spark_streaming_processingRate_total) by (instance)",
-          "refId": "B"
         }
       ],
-      "title": "Spark Streaming Throughput (Input vs Processed)",
+      "title": "Spark Streaming Throughput",
       "type": "timeseries"
     },
     {
@@ -174,7 +167,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum(metrics_spark_streaming_latency_total) by (instance)",
+          "expr": "avg({__name__=~\".*StreamingQueryListenerBus_Mean\"})",
+          "legendFormat": "Avg Latency",
           "refId": "A"
         }
       ],
@@ -194,7 +188,7 @@
           "custom": {
             "axisCenteredZero": false,
             "axisColorMode": "text",
-            "axisLabel": "Bytes",
+            "axisLabel": "MB",
             "axisPlacement": "auto",
             "barAlignment": 0,
             "drawStyle": "line",
@@ -251,11 +245,12 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum(metrics_jvm_heap_used_bytes) by (instance, job)",
+          "expr": "sum(metrics_jvm_heap_used_Value) by (instance, job) / 1024 / 1024",
+          "legendFormat": "{{job}} - {{instance}}",
           "refId": "A"
         }
       ],
-      "title": "JVM Heap Memory Usage",
+      "title": "JVM Heap Memory Usage (MB)",
       "type": "timeseries"
     },
     {
@@ -328,11 +323,12 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum(rate(metrics_jvm_cpu_usage_total[1m])) by (instance, job) * 100",
+          "expr": "rate({__name__=~\".*JVMCPU_jvmCpuTime_Value\"}[1m]) / 10000000",
+          "legendFormat": "Driver CPU Usage",
           "refId": "A"
         }
       ],
-      "title": "CPU Usage (Rate)",
+      "title": "CPU Usage (Estimated %)",
       "type": "timeseries"
     }
   ],
@@ -354,6 +350,6 @@
   "timezone": "browser",
   "title": "System Health - Spark Pipeline",
   "uid": "system-health-spark",
-  "version": 1,
+  "version": 3,
   "weekStart": ""
 }

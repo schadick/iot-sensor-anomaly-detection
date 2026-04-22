@@ -27,22 +27,35 @@ models_state = {}
 def get_or_create_model(sensor_id):
     """
     Initializes or retrieves the online ML models for a specific sensor.
-    Loads existing models from disk if available.
+    Loads existing models from disk if available and handles migration for new fields.
     """
     if sensor_id not in models_state:
         filepath = os.path.join(MODEL_STORAGE_PATH, f"{sensor_id}.pkl")
         
+        state = None
         if os.path.exists(filepath):
             try:
                 with open(filepath, 'rb') as f:
                     state = pickle.load(f)
-                    models_state[sensor_id] = state
                     logger.info(f"📂 Loaded existing model for {sensor_id} from disk.")
-                    return state
             except Exception as e:
                 logger.error(f"Failed to load model for {sensor_id} from disk: {e}")
 
-        # Initialize fresh state including Confusion Matrix counters
+        if state:
+            # --- MIGRATION LOGIC ---
+            # If the model was saved before Phase 10, it won't have these keys.
+            # We ensure they exist to avoid KeyErrors during processing.
+            required_keys = {
+                'total_obs': 0, 'total_anomalies': 0, 'total_drifts': 0,
+                'tp': 0, 'fp': 0, 'fn': 0, 'tn': 0
+            }
+            for key, default_val in required_keys.items():
+                if key not in state:
+                    state[key] = default_val
+            models_state[sensor_id] = state
+            return state
+
+        # Initialize fresh state if no saved state exists
         models_state[sensor_id] = {
             'anomaly_model': anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42),
             'drift_detector': drift.ADWIN(delta=0.002),
@@ -53,11 +66,7 @@ def get_or_create_model(sensor_id):
             'total_obs': 0,
             'total_anomalies': 0,
             'total_drifts': 0,
-            # Confusion Matrix Counters (Ground Truth vs Prediction)
-            'tp': 0, # True Positive
-            'fp': 0, # False Positive
-            'fn': 0, # False Negative
-            'tn': 0  # True Negative
+            'tp': 0, 'fp': 0, 'fn': 0, 'tn': 0
         }
         logger.info(f"✨ Initialized fresh ML models for sensor: {sensor_id}")
 
@@ -143,12 +152,7 @@ def write_to_influxdb(batch_df, batch_id):
                 state['total_drifts'] += 1
                 
                 # --- CONCEPT DRIFT RESET REASONING ---
-                # When drift occurs, the baseline distribution has fundamentally changed.
-                # If we don't reset the anomaly model, it will continuously flag the 
-                # "new normal" as anomalous until it slowly un-learns the old pattern.
-                # Resetting both the model and the stats trackers allows the system to 
-                # immediately start learning the new baseline fresh, which usually 
-                # leads to a faster recovery in Precision and Recall.
+                # Reset model and stats to learn the new distribution without old bias.
                 state['anomaly_model'] = anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42)
                 state['mean'] = stats.Mean()
                 state['var'] = stats.Var()
