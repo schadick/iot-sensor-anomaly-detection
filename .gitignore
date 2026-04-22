@@ -37,3 +37,4 @@ Thumbs.db
 
 # Docker
 .docker-data/
+spark/models/*.pkl
