@@ -42,6 +42,7 @@ def get_or_create_model(sensor_id):
             except Exception as e:
                 logger.error(f"Failed to load model for {sensor_id} from disk: {e}")
 
+        # Initialize fresh state including Confusion Matrix counters
         models_state[sensor_id] = {
             'anomaly_model': anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42),
             'drift_detector': drift.ADWIN(delta=0.002),
@@ -51,7 +52,12 @@ def get_or_create_model(sensor_id):
             'max': stats.Max(),
             'total_obs': 0,
             'total_anomalies': 0,
-            'total_drifts': 0
+            'total_drifts': 0,
+            # Confusion Matrix Counters (Ground Truth vs Prediction)
+            'tp': 0, # True Positive
+            'fp': 0, # False Positive
+            'fn': 0, # False Negative
+            'tn': 0  # True Negative
         }
         logger.info(f"✨ Initialized fresh ML models for sensor: {sensor_id}")
 
@@ -63,12 +69,16 @@ def save_models_to_disk(batch_id=None, force=False):
         os.makedirs(MODEL_STORAGE_PATH, exist_ok=True)
         for sensor_id, state in models_state.items():
             filepath = os.path.join(MODEL_STORAGE_PATH, f"{sensor_id}.pkl")
-            with open(filepath, 'wb') as f:
-                pickle.dump(state, f)
+            try:
+                with open(filepath, 'wb') as f:
+                    pickle.dump(state, f)
+            except Exception as e:
+                logger.error(f"Failed to persist model for {sensor_id}: {e}")
         logger.info(f"💾 Persisted {len(models_state)} models to disk.")
 
 @atexit.register
 def on_shutdown():
+    logger.info("Graceful shutdown: Saving models to disk...")
     save_models_to_disk(force=True)
 
 def write_to_influxdb(batch_df, batch_id):
@@ -93,6 +103,7 @@ def write_to_influxdb(batch_df, batch_id):
             sensor_id = row['sensorId']
             temperature = float(row['temperature'])
             timestamp = row['timestamp']
+            ground_truth = bool(row['anomalyInjected'])
             
             state = get_or_create_model(sensor_id)
             hst = state['anomaly_model']
@@ -112,19 +123,38 @@ def write_to_influxdb(batch_df, batch_id):
             anomaly_score = hst.score_one(features)
             hst.learn_one(features)
             
+            # Predict anomaly based on score threshold
             is_anomaly_river = anomaly_score > 0.70
-            is_anomaly = is_anomaly_river or bool(row['anomalyInjected'])
+            
+            # Update Confusion Matrix Counters
+            if is_anomaly_river and ground_truth:
+                state['tp'] += 1
+            elif is_anomaly_river and not ground_truth:
+                state['fp'] += 1
+            elif not is_anomaly_river and ground_truth:
+                state['fn'] += 1
+            else:
+                state['tn'] += 1
+
             if is_anomaly_river: state['total_anomalies'] += 1
             
             adwin.update(temperature)
             if adwin.drift_detected:
                 state['total_drifts'] += 1
+                
+                # --- CONCEPT DRIFT RESET REASONING ---
+                # When drift occurs, the baseline distribution has fundamentally changed.
+                # If we don't reset the anomaly model, it will continuously flag the 
+                # "new normal" as anomalous until it slowly un-learns the old pattern.
+                # Resetting both the model and the stats trackers allows the system to 
+                # immediately start learning the new baseline fresh, which usually 
+                # leads to a faster recovery in Precision and Recall.
                 state['anomaly_model'] = anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42)
                 state['mean'] = stats.Mean()
                 state['var'] = stats.Var()
                 state['min'] = stats.Min()
                 state['max'] = stats.Max()
-                logger.warning(f"⚠️ CONCEPT DRIFT DETECTED for {sensor_id}!")
+                logger.warning(f"⚠️ CONCEPT DRIFT DETECTED for {sensor_id}! Resetting model and stats.")
 
             p = Point("sensor_readings") \
                 .tag("sensor_id", sensor_id) \
@@ -132,10 +162,14 @@ def write_to_influxdb(batch_df, batch_id):
                 .field("rolling_mean", float(rolling_mean)) \
                 .field("rolling_stddev", float(rolling_stddev)) \
                 .field("anomaly_score", float(anomaly_score)) \
-                .field("is_anomaly", is_anomaly) \
+                .field("is_anomaly", is_anomaly_river) \
                 .field("drift_detected", adwin.drift_detected) \
-                .field("anomaly_injected", bool(row['anomalyInjected'])) \
+                .field("anomaly_injected", ground_truth) \
                 .field("total_observations", int(state['total_obs'])) \
+                .field("tp", int(state['tp'])) \
+                .field("fp", int(state['fp'])) \
+                .field("fn", int(state['fn'])) \
+                .field("tn", int(state['tn'])) \
                 .time(timestamp)
             points.append(p)
 
@@ -155,24 +189,18 @@ def main():
     kafka_topic = os.getenv("KAFKA_TOPIC", "sensor-data")
     checkpoint_location = "/opt/bitnami/spark/checkpoint/anomaly_detection_avro"
 
-    # Fetch schema from registry to use for deserialization
-    # Note: For production, using a library like ABRiS is preferred for automated SR integration.
-    # Here we use the built-in from_avro which expects the schema JSON.
     import urllib.request
     import json
     
     try:
-        # Get the latest schema for the topic subject
         subject = f"{kafka_topic}-value"
         with urllib.request.urlopen(f"{SCHEMA_REGISTRY_URL}/subjects/{subject}/versions/latest") as response:
             schema_json = json.loads(response.read())['schema']
             logger.info(f"Successfully fetched Avro schema from {SCHEMA_REGISTRY_URL}")
     except Exception as e:
         logger.error(f"Failed to fetch schema from registry: {e}")
-        # Fallback schema (should match SensorReading.avsc)
         schema_json = '{"type":"record","name":"SensorReading","namespace":"com.iot.anomaly","fields":[{"name":"sensorId","type":"string"},{"name":"timestamp","type":"long"},{"name":"temperature","type":"double"},{"name":"anomalyInjected","type":"boolean"},{"name":"driftActive","type":"boolean"}]}'
 
-    # Read from Kafka
     raw_df = spark \
         .readStream \
         .format("kafka") \
@@ -180,8 +208,6 @@ def main():
         .option("subscribe", kafka_topic) \
         .load()
 
-    # Avro messages from Confluent have a 5-byte magic prefix (1 byte magic + 4 bytes schema ID)
-    # We must strip these 5 bytes before passing to from_avro
     parsed_df = raw_df.select(
         from_avro(expr("substring(value, 6, length(value)-5)"), schema_json).alias("data")
     ).select("data.*") \

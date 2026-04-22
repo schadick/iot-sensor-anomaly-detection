@@ -102,13 +102,15 @@ Once the infrastructure is running, follow these steps to see the real-time anom
 - [x] **Phase 5:** Advanced Drift Detection and Automated Retraining logic.
 - [x] **Phase 7:** Observability & Monitoring with Prometheus.
 - [x] **Phase 8:** Model Persistence & Advanced Drift Handling.
-- [x] **Phase 9:** Schema Registry & Avro Integration (Current).
+- [x] **Phase 9:** Schema Registry & Avro Integration.
+- [x] **Phase 10:** Model Performance & ML Accuracy Dashboard (Current).
 
 ## 🧠 Advanced Machine Learning Features
 - **Online Learning:** The River `HalfSpaceTrees` model learns incrementally from each micro-batch.
 - **Concept Drift:** The `ADWIN` drift detector monitors the temperature distribution. If drift is detected, the anomaly model and statistics trackers are automatically reset to learn the "new normal" without skewing historical metrics.
-- **Model Persistence:** Models are periodically saved to disk as `.pkl` files (configurable via `MODEL_SAVE_INTERVAL_BATCHES`) and reloaded upon container restart to ensure fault tolerance.
-- **Performance Counters:** Tracks total observations, flagged anomalies, and drift events, pushing these counters directly into InfluxDB.
+- **Model Persistence:** Models are periodically saved to disk as `.pkl` files and reloaded upon container restart to ensure fault tolerance.
+- **Performance Evaluation:** Calculates real-time **Precision** and **Recall** by comparing ML predictions against ground-truth labels from the dataset.
+- **Continuous Monitoring:** A dedicated **Model Performance** dashboard visualizes accuracy trends and drift recovery.
 
 ## 🩺 Observability & Monitoring
 
