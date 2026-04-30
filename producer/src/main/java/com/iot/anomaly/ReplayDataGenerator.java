@@ -212,7 +212,7 @@ public class ReplayDataGenerator implements DataGenerator {
      * @param headerLine The raw header string from the CSV
      * @return Array of indices: [timestampIndex, temperatureIndex, sensorIdIndex, anomalyIndex]
      */
-    private int[] parseAndValidateHeader(String headerLine) {
+    protected int[] parseAndValidateHeader(String headerLine) {
         String[] headers = headerLine.split(",");
         int timestampColIdx = -1;
         int tempColIdx = -1;
@@ -242,7 +242,7 @@ public class ReplayDataGenerator implements DataGenerator {
         return new int[]{timestampColIdx, tempColIdx, sensorIdColIdx, anomalyColIdx};
     }
     
-    private long parseDateToMillis(String dateStr) {
+    protected long parseDateToMillis(String dateStr) {
         for (DateTimeFormatter formatter : DATE_FORMATTERS) {
             try {
                 LocalDateTime ldt = LocalDateTime.parse(dateStr, formatter);

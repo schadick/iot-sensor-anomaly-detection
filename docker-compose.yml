@@ -62,6 +62,7 @@ services:
       - ./checkpoint:/opt/bitnami/spark/checkpoint
       - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
       - ./spark/models:/opt/bitnami/spark/models
+      - ./tests:/opt/bitnami/spark/tests
 
   # Spark Worker (PySpark + River installed)
   spark-worker:
@@ -81,6 +82,8 @@ services:
     volumes:
       - ./spark:/opt/bitnami/spark/jobs
       - ./config/metrics.properties:/opt/bitnami/spark/conf/metrics.properties
+      - ./spark/models:/opt/bitnami/spark/models
+      - ./tests:/opt/bitnami/spark/tests
 
   # Prometheus
   prometheus:

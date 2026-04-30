@@ -90,6 +90,57 @@ def on_shutdown():
     logger.info("Graceful shutdown: Saving models to disk...")
     save_models_to_disk(force=True)
 
+def update_model_state(sensor_id, temperature, ground_truth):
+    """
+    Core ML logic: Update River models, score anomaly, and detect drift.
+    Returns (state, is_anomaly, drift_detected, anomaly_score).
+    """
+    state = get_or_create_model(sensor_id)
+    hst = state['anomaly_model']
+    adwin = state['drift_detector']
+    
+    state['total_obs'] += 1
+    state['mean'].update(temperature)
+    state['var'].update(temperature)
+    state['min'].update(temperature)
+    state['max'].update(temperature)
+    
+    features = {'temperature': temperature}
+    
+    # 1. Anomaly Scoring
+    anomaly_score = hst.score_one(features)
+    hst.learn_one(features)
+    is_anomaly_river = anomaly_score > 0.70
+    
+    # 2. Confusion Matrix Updates
+    if is_anomaly_river and ground_truth:
+        state['tp'] += 1
+    elif is_anomaly_river and not ground_truth:
+        state['fp'] += 1
+    elif not is_anomaly_river and ground_truth:
+        state['fn'] += 1
+    else:
+        state['tn'] += 1
+
+    if is_anomaly_river: 
+        state['total_anomalies'] += 1
+    
+    # 3. Drift Detection
+    adwin.update(temperature)
+    drift_detected = adwin.drift_detected
+    
+    if drift_detected:
+        state['total_drifts'] += 1
+        # Reset model and stats trackers to learn the new distribution fresh
+        state['anomaly_model'] = anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42)
+        state['mean'] = stats.Mean()
+        state['var'] = stats.Var()
+        state['min'] = stats.Min()
+        state['max'] = stats.Max()
+        logger.warning(f"⚠️ CONCEPT DRIFT DETECTED for {sensor_id}! Resetting model and stats.")
+        
+    return state, is_anomaly_river, drift_detected, anomaly_score
+
 def write_to_influxdb(batch_df, batch_id):
     try:
         pdf = batch_df.toPandas()
@@ -114,51 +165,12 @@ def write_to_influxdb(batch_df, batch_id):
             timestamp = row['timestamp']
             ground_truth = bool(row['anomalyInjected'])
             
-            state = get_or_create_model(sensor_id)
-            hst = state['anomaly_model']
-            adwin = state['drift_detector']
-            
-            state['total_obs'] += 1
-            state['mean'].update(temperature)
-            state['var'].update(temperature)
-            state['min'].update(temperature)
-            state['max'].update(temperature)
+            # Apply decoupled ML logic
+            state, is_anomaly, drift_detected, anomaly_score = update_model_state(sensor_id, temperature, ground_truth)
             
             rolling_mean = state['mean'].get()
             rolling_var = state['var'].get()
-            rolling_stddev = math.sqrt(rolling_var) if rolling_var > 0 else 0.0
-
-            features = {'temperature': temperature}
-            anomaly_score = hst.score_one(features)
-            hst.learn_one(features)
-            
-            # Predict anomaly based on score threshold
-            is_anomaly_river = anomaly_score > 0.70
-            
-            # Update Confusion Matrix Counters
-            if is_anomaly_river and ground_truth:
-                state['tp'] += 1
-            elif is_anomaly_river and not ground_truth:
-                state['fp'] += 1
-            elif not is_anomaly_river and ground_truth:
-                state['fn'] += 1
-            else:
-                state['tn'] += 1
-
-            if is_anomaly_river: state['total_anomalies'] += 1
-            
-            adwin.update(temperature)
-            if adwin.drift_detected:
-                state['total_drifts'] += 1
-                
-                # --- CONCEPT DRIFT RESET REASONING ---
-                # Reset model and stats to learn the new distribution without old bias.
-                state['anomaly_model'] = anomaly.HalfSpaceTrees(n_trees=25, height=10, window_size=250, seed=42)
-                state['mean'] = stats.Mean()
-                state['var'] = stats.Var()
-                state['min'] = stats.Min()
-                state['max'] = stats.Max()
-                logger.warning(f"⚠️ CONCEPT DRIFT DETECTED for {sensor_id}! Resetting model and stats.")
+            rolling_stddev = math.sqrt(rolling_var) if rolling_var and rolling_var > 0 else 0.0
 
             p = Point("sensor_readings") \
                 .tag("sensor_id", sensor_id) \
@@ -166,8 +178,8 @@ def write_to_influxdb(batch_df, batch_id):
                 .field("rolling_mean", float(rolling_mean)) \
                 .field("rolling_stddev", float(rolling_stddev)) \
                 .field("anomaly_score", float(anomaly_score)) \
-                .field("is_anomaly", is_anomaly_river) \
-                .field("drift_detected", adwin.drift_detected) \
+                .field("is_anomaly", is_anomaly) \
+                .field("drift_detected", drift_detected) \
                 .field("anomaly_injected", ground_truth) \
                 .field("total_observations", int(state['total_obs'])) \
                 .field("tp", int(state['tp'])) \
@@ -182,6 +194,7 @@ def write_to_influxdb(batch_df, batch_id):
         save_models_to_disk(batch_id=batch_id)
     except Exception as e:
         logger.error(f"Error processing batch {batch_id}: {e}")
+
 
 def main():
     spark = SparkSession.builder \
